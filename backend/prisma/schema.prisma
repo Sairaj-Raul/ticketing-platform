@@ -87,10 +87,10 @@ model User {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  organizer     Organizer?     @relation(fields: [organizerId], references: [id])
-  refreshTokens RefreshToken[]
-  bookings      Booking[]
-  scannedTickets Ticket[]      @relation("ScannedBy")
+  organizer      Organizer?     @relation(fields: [organizerId], references: [id])
+  refreshTokens  RefreshToken[]
+  bookings       Booking[]
+  scannedTickets Ticket[]       @relation("ScannedBy")
 
   @@index([organizerId])
   @@map("users")
@@ -220,14 +220,14 @@ model ShowSeat {
   showId       String
   screenSeatId String
   status       ShowSeatStatus @default(AVAILABLE)
-  price        Int            // paise, snapshot at show creation
+  price        Int // paise, snapshot at show creation
   lockedUntil  DateTime?
   lockedById   String?
   version      Int            @default(0)
   updatedAt    DateTime       @updatedAt
 
-  show        Show         @relation(fields: [showId], references: [id], onDelete: Cascade)
-  screenSeat  ScreenSeat   @relation(fields: [screenSeatId], references: [id])
+  show         Show          @relation(fields: [showId], references: [id], onDelete: Cascade)
+  screenSeat   ScreenSeat    @relation(fields: [screenSeatId], references: [id])
   bookingSeats BookingSeat[]
 
   @@unique([showId, screenSeatId])
@@ -244,8 +244,8 @@ model Booking {
   userId         String
   showId         String
   status         BookingStatus @default(PENDING)
-  totalAmount    Int           // paise
-  expiresAt      DateTime      // createdAt + 5 min
+  totalAmount    Int // paise
+  expiresAt      DateTime // createdAt + 5 min
   idempotencyKey String?
   confirmedAt    DateTime?
   cancelledAt    DateTime?
@@ -270,7 +270,7 @@ model BookingSeat {
   id         String   @id @default(uuid())
   bookingId  String
   showSeatId String
-  price      Int      // paise
+  price      Int // paise
   // true while booking is PENDING or CONFIRMED.
   // set false on EXPIRED, FAILED, CANCELLED.
   isActive   Boolean  @default(true)
@@ -291,7 +291,7 @@ model BookingSeat {
 model Payment {
   id                String        @id @default(uuid())
   bookingId         String
-  amount            Int           // paise
+  amount            Int // paise
   currency          String        @default("INR")
   status            PaymentStatus @default(CREATED)
   razorpayOrderId   String        @unique
