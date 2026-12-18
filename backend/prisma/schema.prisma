@@ -1,0 +1,338 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------- Enums ----------
+
+enum Role {
+  ADMIN
+  ORGANIZER
+  ATTENDEE
+  STAFF
+}
+
+enum TheaterType {
+  MULTIPLEX
+  SINGLE_SCREEN
+}
+
+enum SeatType {
+  NORMAL
+  PREMIUM
+  RECLINER
+}
+
+enum ShowStatus {
+  SCHEDULED
+  CANCELLED
+  COMPLETED
+}
+
+enum ShowSeatStatus {
+  AVAILABLE
+  LOCKED
+  BOOKED
+}
+
+enum BookingStatus {
+  PENDING
+  CONFIRMED
+  FAILED
+  EXPIRED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  CREATED
+  PAID
+  FAILED
+  REFUNDED
+}
+
+enum TicketStatus {
+  VALID
+  USED
+  CANCELLED
+}
+
+// ---------- Tenant and Auth ----------
+
+model Organizer {
+  id        String   @id @default(uuid())
+  name      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users    User[]
+  theaters Theater[]
+  shows    Show[]
+  bookings Booking[]
+
+  @@map("organizers")
+}
+
+model User {
+  id          String   @id @default(uuid())
+  name        String
+  email       String   @unique
+  phone       String?
+  role        Role     @default(ATTENDEE)
+  isActive    Boolean  @default(true)
+  organizerId String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  organizer      Organizer?     @relation(fields: [organizerId], references: [id])
+  refreshTokens  RefreshToken[]
+  bookings       Booking[]
+  scannedTickets Ticket[]       @relation("ScannedBy")
+
+  @@index([organizerId])
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid())
+  userId    String
+  tokenHash String    @unique
+  familyId  String
+  expiresAt DateTime
+  revokedAt DateTime?
+  userAgent String?
+  ip        String?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([familyId])
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+// ---------- Catalog ----------
+
+model Movie {
+  id           String   @id @default(uuid())
+  title        String
+  description  String?
+  cast         String[]
+  genres       String[]
+  language     String
+  durationMins Int
+  releaseDate  DateTime
+  posterUrl    String?
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  shows Show[]
+
+  @@map("movies")
+}
+
+model Theater {
+  id          String      @id @default(uuid())
+  organizerId String
+  name        String
+  type        TheaterType
+  city        String
+  address     String
+  latitude    Float?
+  longitude   Float?
+  facilities  String[]
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  organizer Organizer @relation(fields: [organizerId], references: [id])
+  screens   Screen[]
+
+  @@index([organizerId])
+  @@index([city])
+  @@map("theaters")
+}
+
+model Screen {
+  id        String   @id @default(uuid())
+  theaterId String
+  name      String
+  capacity  Int
+  createdAt DateTime @default(now())
+
+  theater Theater      @relation(fields: [theaterId], references: [id], onDelete: Cascade)
+  seats   ScreenSeat[]
+  shows   Show[]
+
+  @@unique([theaterId, name])
+  @@map("screens")
+}
+
+// Template seat of a screen (A1, A2...)
+model ScreenSeat {
+  id         String   @id @default(uuid())
+  screenId   String
+  row        String
+  number     Int
+  seatNumber String
+  seatType   SeatType @default(NORMAL)
+
+  screen    Screen     @relation(fields: [screenId], references: [id], onDelete: Cascade)
+  showSeats ShowSeat[]
+
+  @@unique([screenId, row, number])
+  @@map("screen_seats")
+}
+
+// ---------- Shows and Seats ----------
+
+model Show {
+  id          String     @id @default(uuid())
+  organizerId String
+  movieId     String
+  screenId    String
+  startTime   DateTime
+  endTime     DateTime
+  status      ShowStatus @default(SCHEDULED)
+  // seatType -> price in paise. Example: {"NORMAL":25000,"RECLINER":60000}
+  pricing     Json
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  organizer Organizer  @relation(fields: [organizerId], references: [id])
+  movie     Movie      @relation(fields: [movieId], references: [id])
+  screen    Screen     @relation(fields: [screenId], references: [id])
+  seats     ShowSeat[]
+  bookings  Booking[]
+
+  @@index([screenId, startTime])
+  @@index([movieId, startTime])
+  @@index([organizerId])
+  @@map("shows")
+}
+
+// Per show seat. This is the row we lock.
+model ShowSeat {
+  id           String         @id @default(uuid())
+  showId       String
+  screenSeatId String
+  status       ShowSeatStatus @default(AVAILABLE)
+  price        Int // paise, snapshot at show creation
+  lockedUntil  DateTime?
+  lockedById   String?
+  version      Int            @default(0)
+  updatedAt    DateTime       @updatedAt
+
+  show         Show          @relation(fields: [showId], references: [id], onDelete: Cascade)
+  screenSeat   ScreenSeat    @relation(fields: [screenSeatId], references: [id])
+  bookingSeats BookingSeat[]
+
+  @@unique([showId, screenSeatId])
+  @@index([showId, status])
+  @@index([status, lockedUntil])
+  @@map("show_seats")
+}
+
+// ---------- Booking and Payment ----------
+
+model Booking {
+  id             String        @id @default(uuid())
+  organizerId    String
+  userId         String
+  showId         String
+  status         BookingStatus @default(PENDING)
+  totalAmount    Int // paise
+  expiresAt      DateTime // createdAt + 5 min
+  idempotencyKey String?
+  confirmedAt    DateTime?
+  cancelledAt    DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  organizer Organizer     @relation(fields: [organizerId], references: [id])
+  user      User          @relation(fields: [userId], references: [id])
+  show      Show          @relation(fields: [showId], references: [id])
+  seats     BookingSeat[]
+  payments  Payment[]
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId])
+  @@index([showId])
+  @@index([status, expiresAt])
+  @@index([organizerId])
+  @@map("bookings")
+}
+
+model BookingSeat {
+  id         String   @id @default(uuid())
+  bookingId  String
+  showSeatId String
+  price      Int // paise
+  // true while booking is PENDING or CONFIRMED.
+  // set false on EXPIRED, FAILED, CANCELLED.
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+
+  booking  Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  showSeat ShowSeat @relation(fields: [showSeatId], references: [id])
+  ticket   Ticket?
+
+  @@unique([bookingId, showSeatId])
+  @@index([showSeatId])
+  // Raw SQL migration needed (see notes below):
+  // CREATE UNIQUE INDEX uniq_active_booking_seat
+  //   ON booking_seats ("showSeatId") WHERE "isActive" = true;
+  @@map("booking_seats")
+}
+
+model Payment {
+  id                String        @id @default(uuid())
+  bookingId         String
+  amount            Int // paise
+  currency          String        @default("INR")
+  status            PaymentStatus @default(CREATED)
+  razorpayOrderId   String        @unique
+  razorpayPaymentId String?       @unique
+  razorpaySignature String?
+  failureReason     String?
+  refundId          String?
+  refundedAmount    Int           @default(0)
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  booking Booking @relation(fields: [bookingId], references: [id])
+
+  @@index([bookingId])
+  @@map("payments")
+}
+
+model WebhookEvent {
+  id          String    @id @default(uuid())
+  eventId     String    @unique // Razorpay event id
+  type        String
+  payload     Json
+  processedAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@map("webhook_events")
+}
+
+// ---------- Ticket ----------
+
+model Ticket {
+  id            String       @id @default(uuid())
+  bookingSeatId String       @unique
+  qrToken       String       @unique
+  status        TicketStatus @default(VALID)
+  scannedAt     DateTime?
+  scannedById   String?
+  createdAt     DateTime     @default(now())
+
+  bookingSeat BookingSeat @relation(fields: [bookingSeatId], references: [id], onDelete: Cascade)
+  scannedBy   User?       @relation("ScannedBy", fields: [scannedById], references: [id])
+
+  @@map("tickets")
+}
